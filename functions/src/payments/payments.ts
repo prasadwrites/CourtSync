@@ -21,6 +21,7 @@ import { getProvider } from './providers';
 import { sandboxAllowed } from './providers/sandbox';
 import { applyPaymentFailure, applyPaymentSuccess, paymentRef } from './ledger';
 import { addRefundedToBooking } from './refunds';
+import { handleBillingWebhook } from '../billing/billing';
 
 const appUrl = () => process.env.APP_URL ?? 'http://localhost:5173';
 
@@ -195,6 +196,11 @@ export const paymentWebhook = onRequest({ cors: false, timeoutSeconds: 60 }, asy
     return;
   }
   const providerId = req.path.split('/').filter(Boolean).pop() ?? '';
+  // CourtSync's own licence billing has its own endpoint and signing secret.
+  if (providerId === 'stripe-billing') {
+    await handleBillingWebhook(req, res);
+    return;
+  }
   const provider = getProvider(providerId);
   if (!provider || !provider.online || providerId === 'sandbox') {
     res.status(404).send('Unknown provider');

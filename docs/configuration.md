@@ -25,6 +25,7 @@ Copy `functions/.env.example` to `functions/.env.courtsync-babfe` (or the id of 
 | `EMAIL_FROM` | Sender for transactional email. |
 | `TWILIO_FROM_NUMBER` | Sender for SMS. Empty disables SMS. |
 | `STRIPE_PUBLISHABLE_KEY`, `RAZORPAY_KEY_ID` | Public provider keys. Empty keeps the provider disabled. |
+| `STRIPE_PRICE_RACKET`, `STRIPE_PRICE_TEAM` | Stripe Price ids for CourtSync's own licence billing (monthly, INR 500 and INR 1,000). Empty disables the Subscriptions checkout. |
 | `ENFORCE_APP_CHECK` | `true` rejects callable requests without a valid App Check token. Turn on in staging and prod. |
 | `FUNCTION_REGION` | Region for all functions (default `us-central1`). If you change it, also change the `/api/webhooks/**` rewrite region in `firebase.json`. |
 | `ALLOW_SANDBOX_PAYMENTS` | Allows the sandbox payment provider outside the emulator. Use only in dev; the Super Admin must also turn on the `sandboxPayments` feature flag. |
@@ -39,6 +40,7 @@ Secrets live in Google Secret Manager and are read at runtime by `functions/src/
 | `SENDGRID_API_KEY` | Email. |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | SMS. |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Stripe payments and refunds. |
+| `STRIPE_BILLING_WEBHOOK_SECRET` | Signing secret of the licence billing webhook (`/api/webhooks/stripe-billing`). |
 | `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Razorpay payments and refunds. |
 
 Create a secret and let the functions read it:
@@ -71,6 +73,17 @@ Webhook URL for each provider: `https://<your hosting domain>/api/webhooks/<prov
 Then, as Super Admin, enable the matching payment methods (Master data > Payment methods), and as a company admin, choose which ones the venue accepts (Settings > Payments).
 
 **Adding a provider.** Implement the adapter interface in `functions/src/payments/providers/types.ts`, register it in `providers/index.ts`, and add a payment method in master data that references it. No other code needs to change.
+
+## CourtSync licence billing (Stripe)
+
+Venues pay CourtSync for court licences on the company Subscriptions page. It opens a Stripe Checkout subscription in INR, and Stripe's webhook alone sets `subscription.licences`, `status` and `renewsAt` on the company. The Super Admin can still edit licence counts by hand, but the next Stripe event recomputes them from the venue's Stripe subscriptions.
+
+1. In the Stripe dashboard (test mode first), turn on **UPI** and **Cards** under Settings > Payment methods. Checkout uses those settings; the code does not list payment methods.
+2. Create two Products, "Racket court licence" and "Team sports licence", each with a **monthly recurring INR** Price of 500 and 1,000. Put the Price ids in `STRIPE_PRICE_RACKET` and `STRIPE_PRICE_TEAM`. The function refuses to start a checkout if a Price's currency, interval or amount differs from `shared/src/billing.ts`.
+3. Add a webhook endpoint `https://<domain>/api/webhooks/stripe-billing` for `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.paid` and `invoice.payment_failed`. Store its signing secret as `STRIPE_BILLING_WEBHOOK_SECRET`.
+4. Set the account's public business name and statement descriptor; UPI shows the legal business name to the payer.
+
+India limits: UPI AutoPay charges at most INR 15,000 per automatic payment, so the page splits larger orders into several checkouts (one subscription each). Payers get a pre-debit notice and are charged at least a day later, and they cancel UPI AutoPay in their UPI app (Stripe then sends `customer.subscription.updated`/`deleted`). Stripe's Customer Portal does not manage UPI.
 
 ## Email, SMS and push
 

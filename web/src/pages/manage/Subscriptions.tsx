@@ -1,28 +1,21 @@
-import { Check, ExternalLink, Minus, Plus, Trophy, Users } from 'lucide-react';
+import { Minus, Plus, Trophy, Users } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { Alert, Badge, Card, KeyValue, PageHeader, type BadgeTone } from '@/components/ui';
+import { useSearchParams } from 'react-router-dom';
+import { AUTO_CHARGE_CAP_INR, LICENCE_PRICE_INR, orderTotalInr, splitLicenceOrder, type LicencePlan } from '@courtsync/shared';
+import { Alert, Badge, Button, Card, KeyValue, PageHeader, type BadgeTone } from '@/components/ui';
+import { call, errorMessage } from '@/lib/api';
 import { fmtTs } from '@/lib/format';
+import { useToast } from '@/lib/toast';
 import { useCompany } from './context';
 
-/** Square hosted payment links for the CourtSync platform plans. */
-export const SQUARE_PLANS = [
-  {
-    id: 'racket' as const,
-    name: 'Racket court subscription',
-    description: 'CourtSync plan for facilities with racket sport courts.',
-    url: 'https://square.link/u/W8CP92T2?src=embed',
-    icon: <Trophy className="h-5 w-5" />,
-  },
-  {
-    id: 'team' as const,
-    name: 'Team sports subscription',
-    description: 'CourtSync plan for facilities with team sport courts and pitches.',
-    url: 'https://square.link/u/MEXMNGN0?src=embed',
-    icon: <Users className="h-5 w-5" />,
-  },
-] as const;
+/** CourtSync platform plans. Prices are per court per month, in rupees, billed by Stripe. */
+export const PLANS: { id: LicencePlan; name: string; description: string; icon: ReactNode }[] = [
+  { id: 'racket', name: 'Racket court', description: 'For badminton, pickleball, tennis, squash and other racket courts.', icon: <Trophy className="h-5 w-5" /> },
+  { id: 'team', name: 'Team sports', description: 'For football, cricket and other team sport courts and pitches.', icon: <Users className="h-5 w-5" /> },
+];
 
-const MAX_QTY = 50;
+const MAX_QTY = 100;
+const inr = (n: number) => `₹${n.toLocaleString('en-IN')}`;
 
 type PlanStatus = 'trial' | 'active' | 'pastDue' | 'cancelled';
 const STATUS: Record<PlanStatus, { label: string; tone: BadgeTone }> = {
@@ -32,38 +25,53 @@ const STATUS: Record<PlanStatus, { label: string; tone: BadgeTone }> = {
   cancelled: { label: 'Cancelled', tone: 'red' },
 };
 
-/**
- * Opens Square checkout in a centred popup, the same way Square's embed snippet does.
- * Falls back to a normal new tab when popups are blocked.
- */
-export function openSquareCheckout(url: string) {
-  const top = window.top ?? window;
-  const width = top.innerWidth || document.documentElement.clientWidth || screen.width;
-  const height = top.innerHeight || document.documentElement.clientHeight || screen.height;
-  const zoom = width / (top.screen.availWidth || width);
-  const w = 500;
-  const h = height * 0.75;
-  const left = (width - w) / 2 / zoom + (top.screenLeft ?? top.screenX);
-  const t = (height - h) / 2 / zoom + (top.screenTop ?? top.screenY);
-  const win = window.open(url, 'SquareCheckout', `scrollbars=yes,width=${w / zoom},height=${h / zoom},top=${t},left=${left}`);
-  if (win) {
-    win.opener = null;
-    win.focus();
-    return true;
-  }
-  return false;
-}
-
 export default function Subscriptions() {
-  const { company } = useCompany();
+  const { company, companyId } = useCompany();
+  const toast = useToast();
+  const [params, setParams] = useSearchParams();
+  const returned = params.get('checkout');
   const sub = company.subscription;
   const status = sub?.status ? STATUS[sub.status as PlanStatus] : undefined;
   const lic = { racket: sub?.licences?.racket ?? 0, team: sub?.licences?.team ?? 0 };
   const totalLic = lic.racket + lic.team;
   const courts = company.stats?.courts ?? 0;
+
+  const [qty, setQty] = useState<Record<LicencePlan, number>>({ racket: 0, team: 0 });
+  const [busy, setBusy] = useState(false);
+  const total = orderTotalInr(qty);
+  const parts = total > 0 ? splitLicenceOrder(qty) : [];
+  const first = parts[0];
+  const setPlanQty = (plan: LicencePlan, n: number) => setQty((q) => ({ ...q, [plan]: Math.min(MAX_QTY, Math.max(0, n)) }));
+
+  async function pay() {
+    if (!first) return;
+    setBusy(true);
+    try {
+      const { url } = await call<{ url: string }>('createLicenceCheckout', { companyId, racket: first.racket, team: first.team });
+      window.location.assign(url);
+    } catch (e) {
+      toast.error(errorMessage(e));
+      setBusy(false);
+    }
+  }
+
   return (
     <>
       <PageHeader title="Subscriptions" description="Your CourtSync plan and how to pay for it." />
+
+      {returned === 'success' && (
+        <div className="mb-5">
+          <Alert tone="success" title="Payment received">
+            Thanks. Your licences below update within a minute once Stripe confirms the payment.{' '}
+            <button type="button" className="underline" onClick={() => setParams({}, { replace: true })}>Dismiss</button>
+          </Alert>
+        </div>
+      )}
+      {returned === 'cancelled' && (
+        <div className="mb-5">
+          <Alert tone="warning">Checkout was cancelled and nothing was charged.</Alert>
+        </div>
+      )}
 
       <Card className="mb-5">
         <h2 className="mb-3 text-base font-semibold text-slate-900">Current plan</h2>
@@ -84,61 +92,62 @@ export default function Subscriptions() {
         )}
       </Card>
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        {SQUARE_PLANS.map((p) => <PlanCard key={p.id} name={p.name} description={p.description} url={p.url} icon={p.icon} owned={lic[p.id]} />)}
-      </div>
+      <Card>
+        <h2 className="text-base font-semibold text-slate-900">Buy licences</h2>
+        <p className="mt-1 text-sm text-slate-500">One licence covers one court, billed monthly. Pay by UPI or card.</p>
+        <div className="mt-4 grid gap-4 sm:grid-cols-2">
+          {PLANS.map((p) => (
+            <PlanRow key={p.id} name={p.name} description={p.description} icon={p.icon} price={LICENCE_PRICE_INR[p.id]} owned={lic[p.id]} qty={qty[p.id]} onChange={(n) => setPlanQty(p.id, n)} />
+          ))}
+        </div>
+
+        <div className="mt-5 flex flex-col gap-3 border-t border-slate-200 pt-4 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm text-slate-700">
+            Total <span className="text-lg font-semibold text-slate-900 tabular-nums">{inr(total)}</span> a month
+          </p>
+          <Button size="lg" onClick={pay} loading={busy} disabled={!first}>
+            {parts.length > 1 ? `Pay part 1 of ${parts.length}` : 'Pay with UPI or card'}
+          </Button>
+        </div>
+        {parts.length > 1 && first && (
+          <p className="mt-2 text-sm text-slate-500">
+            UPI AutoPay allows up to {inr(AUTO_CHARGE_CAP_INR)} per monthly charge, so this order is split into {parts.length} checkouts. This one covers {describe(first)}. Come back here after paying for the rest.
+          </p>
+        )}
+      </Card>
 
       <div className="mt-5">
         <Alert tone="info">
-          Payment is taken securely by Square. Your plan status and licence counts above are updated by CourtSync after your payments are confirmed.
+          Payment is taken securely by Stripe in Indian rupees. Your bank or UPI app notifies you a day before each monthly charge, and you can cancel UPI AutoPay from your UPI app at any time.
         </Alert>
       </div>
     </>
   );
 }
 
-function PlanCard({ name, description, url, icon, owned }: { name: string; description: string; url: string; icon: ReactNode; owned: number }) {
-  const [qty, setQty] = useState(1);
-  const [opened, setOpened] = useState(0);
-  const done = opened >= qty;
-  const setQuantity = (n: number) => { setQty(Math.min(MAX_QTY, Math.max(1, n))); setOpened(0); };
-  const label = done ? 'Pay for another' : qty > 1 ? `Pay for licence ${opened + 1} of ${qty}` : 'Pay now';
-  return (
-    <Card className="flex flex-col">
-      <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-brand-50 text-brand-600">{icon}</div>
-      <h3 className="text-base font-semibold text-slate-900">Buy {name.toLowerCase()}</h3>
-      <p className="mt-1 flex-1 text-sm text-slate-500">{description} One licence covers one court.</p>
-      <p className="mt-3 text-sm font-medium text-slate-700">You have {owned} {owned === 1 ? 'licence' : 'licences'}</p>
+function describe(o: { racket: number; team: number }) {
+  const bits = [];
+  if (o.racket) bits.push(`${o.racket} racket ${o.racket === 1 ? 'licence' : 'licences'}`);
+  if (o.team) bits.push(`${o.team} team ${o.team === 1 ? 'licence' : 'licences'}`);
+  return bits.join(' and ');
+}
 
+function PlanRow({ name, description, icon, price, owned, qty, onChange }: { name: string; description: string; icon: ReactNode; price: number; owned: number; qty: number; onChange: (n: number) => void }) {
+  const labelId = `qty-${name.replace(/\s+/g, '-')}`;
+  return (
+    <div className="flex flex-col rounded-lg border border-slate-200 p-4">
+      <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-brand-50 text-brand-600">{icon}</div>
+      <h3 className="text-base font-semibold text-slate-900">{name}</h3>
+      <p className="mt-1 flex-1 text-sm text-slate-500">{description}</p>
+      <p className="mt-3 text-sm font-medium text-slate-700">{inr(price)} per court a month · you have {owned}</p>
       <div className="mt-4 flex items-center justify-between gap-3">
-        <span className="text-sm text-slate-700" id={`qty-${name}`}>Licences to buy</span>
-        <div className="inline-flex items-center rounded-lg border border-slate-300" role="group" aria-labelledby={`qty-${name}`}>
-          <button type="button" className="flex h-10 w-10 items-center justify-center text-slate-600 hover:bg-slate-50 disabled:opacity-40" aria-label="Fewer licences" disabled={qty <= 1} onClick={() => setQuantity(qty - 1)}><Minus className="h-4 w-4" /></button>
+        <span className="text-sm text-slate-700" id={labelId}>Licences to buy</span>
+        <div className="inline-flex items-center rounded-lg border border-slate-300" role="group" aria-labelledby={labelId}>
+          <button type="button" className="flex h-10 w-10 items-center justify-center text-slate-600 hover:bg-slate-50 disabled:opacity-40" aria-label="Fewer licences" disabled={qty <= 0} onClick={() => onChange(qty - 1)}><Minus className="h-4 w-4" /></button>
           <span className="w-10 text-center text-base font-semibold tabular-nums text-slate-900" aria-live="polite">{qty}</span>
-          <button type="button" className="flex h-10 w-10 items-center justify-center text-slate-600 hover:bg-slate-50 disabled:opacity-40" aria-label="More licences" disabled={qty >= MAX_QTY} onClick={() => setQuantity(qty + 1)}><Plus className="h-4 w-4" /></button>
+          <button type="button" className="flex h-10 w-10 items-center justify-center text-slate-600 hover:bg-slate-50 disabled:opacity-40" aria-label="More licences" disabled={qty >= MAX_QTY} onClick={() => onChange(qty + 1)}><Plus className="h-4 w-4" /></button>
         </div>
       </div>
-      {qty > 1 && <p className="mt-2 text-xs text-slate-500">Square takes one licence per checkout. Complete each checkout, then come back here for the next one.</p>}
-
-      <a
-        href={url}
-        target="_blank"
-        rel="noopener noreferrer"
-        onClick={(e) => {
-          if (openSquareCheckout(url)) e.preventDefault();
-          setOpened(done ? 1 : opened + 1);
-          if (done) setQty(1);
-        }}
-        className="mt-4 inline-flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-[#006aff] text-base font-medium text-white shadow-sm transition-colors hover:bg-[#0055cc] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#006aff] focus-visible:ring-offset-2"
-      >
-        {label} <ExternalLink className="h-4 w-4" />
-      </a>
-      {opened > 0 && (
-        <p className="mt-2 flex items-center gap-1.5 text-sm text-slate-600" role="status">
-          <Check className="h-4 w-4 text-court-600" />
-          {done ? `All ${qty} ${qty === 1 ? 'checkout' : 'checkouts'} opened.` : `${opened} of ${qty} checkouts opened.`}
-        </p>
-      )}
-    </Card>
+    </div>
   );
 }

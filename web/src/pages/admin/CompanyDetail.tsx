@@ -250,8 +250,8 @@ function Restrictions({ c }: { c: Company & { id: string } }) {
         <Input label="Maximum branches" type="number" min={0} value={maxBranches} onChange={(e) => setMaxBranches(e.target.value)} hint="Leave empty for no limit." />
         <Input label="Plan" value={plan} onChange={(e) => setPlan(e.target.value)} />
         <Select label="Subscription status" value={subStatus} onChange={(e) => setSubStatus(e.target.value as typeof subStatus)} options={['trial', 'active', 'pastDue', 'cancelled'].map((s) => ({ value: s, label: s }))} />
-        <Input label="Racket court licences" type="number" min={0} value={racketLic} onChange={(e) => setRacketLic(e.target.value)} hint="Paid licences, one per court." />
-        <Input label="Team sports licences" type="number" min={0} value={teamLic} onChange={(e) => setTeamLic(e.target.value)} hint="Paid licences, one per court." />
+        <Input label="Racket court licences" type="number" min={0} value={racketLic} onChange={(e) => setRacketLic(e.target.value)} hint="One per court. Stripe payments overwrite this automatically." />
+        <Input label="Team sports licences" type="number" min={0} value={teamLic} onChange={(e) => setTeamLic(e.target.value)} hint="One per court. Stripe payments overwrite this automatically." />
         <div className="sm:col-span-2">
           <Switch checked={bookingsDisabled} onChange={setBookingsDisabled} label="Pause new bookings" description="Customers can't book while this is on. Existing bookings stay." />
         </div>

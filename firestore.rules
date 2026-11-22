@@ -148,6 +148,13 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // CourtSync's own Stripe billing per company (customer id, mirrored subscriptions).
+    // Written only by the billing webhook and checkout function.
+    match /platformBilling/{cid} {
+      allow read: if isSuper();
+      allow write: if false;
+    }
+
     // ------------------------------------------------- universal accounts ---
 
     match /users/{uid} {

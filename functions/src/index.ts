@@ -22,6 +22,7 @@ export { lookupCheckIn, checkInOut } from './booking/checkin';
 // Money
 export { startPayment, confirmSandboxPayment, recordOfflinePayment, refundPayment, settleRefund, paymentWebhook, paymentProviderStatus } from './payments/payments';
 export { adjustCredits } from './credits/credits';
+export { createLicenceCheckout } from './billing/billing';
 
 // Memberships and verification
 export { subscribe, renewSubscription, cancelSubscription, recordAttendance } from './memberships/subscriptions';

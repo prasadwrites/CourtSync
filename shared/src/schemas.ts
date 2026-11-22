@@ -470,3 +470,12 @@ export const adjustCreditsSchema = z
     reason: shortText.min(3),
     expiresInDays: z.number().int().min(1).max(3650).nullable().optional(),
   });
+
+/** Company admin buys CourtSync court licences through Stripe Checkout. */
+export const licenceCheckoutSchema = z
+  .object({
+    companyId: id,
+    racket: z.number().int().min(0).max(300),
+    team: z.number().int().min(0).max(300),
+  })
+  .refine((o) => o.racket + o.team >= 1, 'Choose at least one licence');
